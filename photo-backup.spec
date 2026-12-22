@@ -15,7 +15,7 @@ SCRIPTS = os.path.join("build", "app", "scripts")
 # sys.path, which already makes the .py win (checked with a build without this
 # filter, 2026-11-10); the filter keeps it true whatever the import order.
 SCRIPT_MODULES = ["photo_backup", "selective_backup", "manifest_backup",
-                  "restore_backup", "captureone_backup"]
+                  "restore_backup", "captureone_backup", "mirror_backup"]
 hidden = list(SCRIPT_MODULES)
 datas, binaries = [], []
 d, b, h = collect_all("rich")

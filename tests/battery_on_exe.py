@@ -2,25 +2,40 @@
 
     python tests/battery_on_exe.py [--app <folder>] [--work <folder>]
                                    [--real <photo folder>] [--keep]
+                                   [--jxlphoto <folder>] [--jxlphoto-py <folder>]
+                                   [--fixtures <folder>]
 
 --app is the unzipped package (default: the newest folder in dist/). The
 program runs from a copy in a HOSTILE folder (Japanese, brackets, a space, %
 and &) whose files all carry the "downloaded from the internet" mark
 (Zone.Identifier, ZoneId=3) that Explorer gives the files of a downloaded zip.
 
+--jxlphoto is the unzipped jxl-photo-exe package (photo-backup's jxl-photo for
+TIFF and JPEG kept as JXL; it runs from a copy in a hostile folder too).
+Without it those sections are not run. --jxlphoto-py is a folder with
+jxl_photo.py: it runs with the Python that runs this battery, which then needs
+jxl-photo's packages. --fixtures holds real photos (JPEG_varied\\,
+TIFF_scans_varied\\), copied into --work, never changed.
+
 Every photo is SYNTHETIC, in --work (default: a folder in %TEMP%), except
---real: a real photo folder that only gets a --dry-run (read-only, nothing is
-written next to it). Capture One's folders are fake ones in --work too
-(PHOTOBACKUP_C1_*), and the settings file is a temp one (PHOTOBACKUP_CONFIG):
-nothing of this PC's Capture One or presets is read or changed.
+--fixtures and --real: a real photo folder that only gets a --dry-run
+(read-only, nothing is written next to it). Capture One's folders are fake ones
+in --work too (PHOTOBACKUP_C1_*), and so are the settings file
+(PHOTOBACKUP_CONFIG) and the logs (PHOTOBACKUP_LOG_DIR): nothing of this PC's
+Capture One, presets or logs is read or changed. LOCALAPPDATA stays as it is (a
+Python started with another one can register itself there); that the logs go to
+%LOCALAPPDATA% by default is checked by tests/test_launcher.py.
 
 Checks: each backend by name, a backup / re-run / verify / restore round trip
 with bytes compared, a destination path past 260 characters, a manifest
-(analyze, copy, verify), Capture One's own files (backup, verify, restore),
-the menu (closed stdin, a preset run unattended, which goes through the
-menu's [sys.executable, script.py] route), an edit of a setting in
-scripts\\selective_backup.py reaching the backends that import it, where the
-logs go, and that the source tree is byte for byte the same afterwards.
+(analyze, copy, verify), the mirror (dry run, run, a file gone to the trash),
+Capture One's own files (backup, verify, restore), the menu (closed stdin, a
+preset run unattended, which goes through the menu's [sys.executable,
+script.py] route), an edit of a setting in scripts\\selective_backup.py
+reaching the backends that import it, TIFF and JPEG kept as JXL and restored
+(with jxl-photo.exe, with the copy kept in the backup, with jxl_photo.py),
+Ctrl+C and a hard stop followed by --resume, no process left behind, and that
+the source tree is byte for byte the same afterwards.
 
 The report lands in AI_tools/ of this repo.
 """
@@ -34,7 +49,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -117,11 +134,11 @@ def _env(work, extra=None):
     """No Python on PATH: only Windows' own folders."""
     system_root = os.environ.get("SystemRoot", r"C:\Windows")
     keep = {k: v for k, v in os.environ.items()
-            if k.upper() not in ("PATH", "PYTHONPATH", "PYTHONHOME", "PHOTOBACKUP_LOG_DIR",
+            if k.upper() not in ("PATH", "PYTHONPATH", "PYTHONHOME", "PHOTOBACKUP_PYTHON",
                                  "VIRTUAL_ENV")}
     keep["PATH"] = os.pathsep.join([str(Path(system_root) / "System32"), system_root,
                                     str(Path(system_root) / "System32" / "Wbem")])
-    keep["LOCALAPPDATA"] = str(work / "localappdata")
+    keep["PHOTOBACKUP_LOG_DIR"] = str(work / "Logs")
     keep["PHOTOBACKUP_CONFIG"] = str(work / "config.json")
     keep["PHOTOBACKUP_C1_LOCALAPPDATA"] = str(work / "c1" / "local")
     keep["PHOTOBACKUP_C1_INSTALL"] = str(work / "c1" / "install")
@@ -130,11 +147,494 @@ def _env(work, extra=None):
     return keep
 
 
+def _left_behind(work, wait_s=20):
+    """The processes that run from `work` or whose command line names it (not
+    this battery's own, nor what started it), after at most `wait_s`."""
+    query = ("Get-CimInstance Win32_Process | ForEach-Object { '{0}|{1}|{2}|{3}' -f "
+             "$_.ProcessId, $_.ParentProcessId, $_.ExecutablePath, ($_.CommandLine -replace '\\s+', ' ') }")
+    until = time.time() + wait_s
+    while True:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + query],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        rows = [line.split("|", 3) for line in r.stdout.splitlines() if line.count("|") >= 3]
+        rows = {int(pid): (int(parent), path, line) for pid, parent, path, line in rows}
+        if os.getpid() not in rows:
+            return ["the processes could not be listed"]
+        mine, pid = set(), os.getpid()
+        while pid in rows and pid not in mine:
+            mine.add(pid)
+            pid = rows[pid][0]
+        key = str(work).casefold()
+        left = [f"{pid} {path or line}" for pid, (_parent, path, line) in rows.items()
+                if pid not in mine and (key in path.casefold() or key in line.casefold())]
+        if not left or time.time() > until:
+            return left
+        time.sleep(1)
+
+
+def _talk(exe, args, env, cwd, answers, timeout=600):
+    """Run the program and type each answer once its prompt shows: [(prompt,
+    answer), ...] in order. (rc, output)."""
+    process = subprocess.Popen([str(exe)] + [str(x) for x in args], env=env, cwd=str(cwd),
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+    said = bytearray()
+
+    def read():
+        while chunk := process.stdout.read1(65536):
+            said.extend(chunk)
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    start, until = 0, time.time() + timeout
+    for prompt, answer in answers:
+        prompt = prompt.encode("utf-8")
+        while (at := said.find(prompt, start)) < 0 and process.poll() is None:
+            if time.time() > until:
+                break
+            time.sleep(0.05)
+        if at < 0:
+            break
+        start = at + len(prompt)
+        process.stdin.write((answer + "\r\n").encode("utf-8"))
+        process.stdin.flush()
+    try:
+        process.stdin.close()
+    except OSError:
+        pass
+    try:
+        process.wait(max(1, until - time.time()))
+    except subprocess.TimeoutExpired:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        process.wait()
+    reader.join(10)
+    return process.returncode, bytes(said).decode("utf-8", "replace")
+
+
+def _stored(dest):
+    return {str(f.relative_to(dest)) for f in Path(dest).rglob("*")
+            if f.is_file() and "_photo_backup" not in f.relative_to(dest).parts}
+
+
+def _mirror_section(b, run, work, env, exe):
+    b.section("the mirror")
+    src = work / "M" / "2024 旅行 [m]"
+    for name in ("DSC_0001.NEF", "DSC_0002.NEF", "DSC_0003.NEF", "Porto/DSC_0004.NEF",
+                 "Porto/DSC_0005.NEF", "Porto/DSC_0006.NEF"):
+        _write(src / name, 60_000)
+    manifest = work / "mirror 100% [m].csv"
+    manifest.write_text(f"Folder,Mode,Originals\n{src},2+,raw+jpeg\n", encoding="utf-8")
+    dest = work / "MH [伊豆沼]"
+    dest.mkdir()
+    base = ["mirror", "--manifest", manifest, "--dest", dest]
+    rc, out = run("mirror-dry-run", [*base, "--dry-run"])
+    b.check("--dry-run: rc 0, nothing written to the destination",
+            rc == 0 and not any(dest.iterdir()), f"rc={rc}")
+    rc, out = run("mirror-copy", [*base, "--yes"])
+    first = _stored(dest)
+    b.check("run: rc 0, the 6 files are in the backup", rc == 0 and len(first) == 6,
+            f"rc={rc} {len(first)} files")
+    (src / "Porto" / "DSC_0005.NEF").unlink()
+    _write(src / "DSC_0002.NEF", 70_000)
+    old = next(f for f in dest.rglob("DSC_0005.NEF")).read_bytes()
+    rc, out = run("mirror-again", [*base, "--yes"])
+    now = _stored(dest)
+    gone = first - now
+    b.check("a file gone from the source left the backup, and only it",
+            rc == 0 and len(gone) == 1 and next(iter(gone)).endswith("DSC_0005.NEF")
+            and len(now) == 5, f"rc={rc} {gone}")
+    trash = list((dest / "_photo_backup" / "trash").rglob("DSC_0005.NEF"))
+    b.check("it is in the backup's trash, the same bytes",
+            len(trash) == 1 and trash[0].read_bytes() == old, f"{len(trash)} found")
+    b.check("the changed file was replaced, its old copy is in trash_versions",
+            next(f for f in dest.rglob("DSC_0002.NEF") if "_photo_backup" not in f.parts)
+            .stat().st_size == 70_000
+            and any((dest / "_photo_backup" / "trash_versions").rglob("DSC_0002*")))
+    rc, out = run("mirror-show-trash", ["mirror", "--dest", dest, "--show-trash"])
+    b.check("--show-trash: rc 0", rc == 0, f"rc={rc}")
+    b.check("no lock is left", not (dest / "_photo_backup" / "mirror.lock").exists())
+
+    # From the menu. The preset goes on to the mirror without the menu's list of
+    # this PC's drives; [8] itself is opened and left.
+    (work / "config.json").write_text(json.dumps({"presets": {"ESPELHO 伊豆沼": {
+        "kind": "mirror", "manifest": str(manifest), "dest": str(dest), "captureone": False}}},
+        ensure_ascii=False), encoding="utf-8")
+    (src / "Porto" / "DSC_0006.NEF").unlink()
+    rc, out = _talk(exe, [], env, work, [
+        ("Choose", "8"), ("[4] Empty the trash", "0"),      # the mirror's own menu, and back
+        ("[0] Exit", "3"), ("Run which preset", "1"),       # the presets: this mirror
+        ("Mirror now?", "y"), ("Run which preset", "0"), ("[0] Exit", "0")])
+    (work / "_exe_logs" / "menu-mirror.log").write_text(f"rc={rc}\n\n{out}", encoding="utf-8")
+    b.check("menu: [8] shows the mirror's menu, a mirror run from the menu asks once and removes "
+            "one file", rc == 0 and "What is in the trash" in out and "Mirror now?" in out
+            and "Traceback" not in out and len(_stored(dest)) == 4, f"rc={rc} {len(_stored(dest))}")
+    _write(src / "Porto" / "DSC_0007.NEF", 60_000)
+    rc, out = run("mirror-preset", ["--run-preset", "ESPELHO 伊豆沼"])
+    b.check("--run-preset of a mirror: rc 0, the new file is in the backup",
+            rc == 0 and any(n.endswith("DSC_0007.NEF") for n in _stored(dest)), f"rc={rc}")
+
+
+# At the same time, for the conversions of this battery.
+JXL_WORKERS = 4
+
+# Runs the program in a console of its own (no window), sends Ctrl+C to that
+# console once `count` files are in the backup, and says how it ended:
+# {"rc", "after_s" (from Ctrl+C to the end), "consoles" (the conhost.exe its
+# processes started: each would be a window), "running" (converters at work)}.
+_CTRL_C = r"""
+import ctypes, json, os, pathlib, signal, subprocess, sys, time
+report, out, dest, count, hard = sys.argv[1:6]
+command = sys.argv[6:]
+ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
+signal.signal(signal.SIGINT, lambda *a: None)
+def stored():
+    return sum(1 for f in pathlib.Path(dest).rglob("*.jxl") if "_photo_backup" not in f.parts)
+with open(out, "wb") as log:
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                               stderr=subprocess.STDOUT)
+    while stored() < int(count) and process.poll() is None:
+        time.sleep(0.05)
+    listing = subprocess.run([os.path.join(os.environ["SystemRoot"], "System32",
+        "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-Command",
+        "Get-CimInstance Win32_Process | % { '{0}|{1}|{2}' -f $_.ProcessId, $_.ParentProcessId, $_.Name }"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
+    rows = [line.split("|") for line in listing.splitlines() if line.count("|") == 2]
+    family, names, grew = {process.pid}, [], True
+    while grew:
+        grew = False
+        for pid, parent, name in rows:
+            if int(parent) in family and int(pid) not in family:
+                family.add(int(pid)); names.append(name.lower()); grew = True
+    ended_before = process.poll()
+    pressed = time.time()
+    if hard == "hard":
+        process.kill()
+    else:
+        ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0)
+    try:
+        rc = process.wait(180)
+    except subprocess.TimeoutExpired:
+        process.kill(); rc = "did not stop"
+json.dump({"rc": rc, "after_s": round(time.time() - pressed, 1), "ended_before": ended_before,
+           "consoles": names.count("conhost.exe"), "running": len(names)},
+          open(report, "w"))
+"""
+
+
+class _Jxl:
+    """TIFF and JPEG kept as JXL: the sections that need jxl-photo."""
+
+    def __init__(self, b, run, work, env, exe, package):
+        self.b, self.run, self.work, self.env, self.exe = b, run, work, env, exe
+        self.package = package                      # as given: a plain path
+        self.folder = work / "jxl-photo 伊豆沼 [j] & co"
+        shutil.copytree(package, self.folder)
+        _mark_downloaded(self.folder)
+        self.jxlphoto = self.folder / "jxl-photo.exe"
+        self.magick_exe = package / "tools" / "imagemagick" / "magick.exe"
+        self.py = None                              # (jxl_photo.py, its environment)
+
+    def magick(self, *args):
+        r = subprocess.run([str(self.magick_exe), *map(str, args)], stdin=subprocess.DEVNULL,
+                           capture_output=True,
+                           env={**os.environ, "MAGICK_HOME": str(self.magick_exe.parent)})
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.decode("utf-8", "replace")[:500])
+        return r.stdout
+
+    def pixels(self, tiff):
+        # Read from a plain path: ImageMagick takes [ ] and % in a name as its own.
+        plain = self.work / "_pixels.tif"
+        shutil.copyfile(tiff, plain)
+        try:
+            return (self.magick("identify", "-format", "%w %h %z", f"{plain}[0]"),
+                    hashlib.sha256(self.magick(f"{plain}[0]", "-depth", "16", "rgba:-")).hexdigest())
+        finally:
+            plain.unlink()
+
+    def session(self, root, fixtures=None):
+        """JPEG and TIFF with an export each: 8-bit and 16-bit TIFF (no camera
+        profile: lossless both), Japanese and Portuguese names, brackets, %."""
+        s = root / "2026" / "260101_São Luís [JXL]" / "伊豆沼 100% & co"
+        made = self.work / "_made"
+        made.mkdir(exist_ok=True)
+        self.magick("-size", "1200x800", "plasma:red-blue", "-quality", "92", made / "a.jpg")
+        for depth in (8, 16):
+            self.magick("-size", "900x600", "plasma:green-orange", "-depth", depth,
+                        "-compress", "none", made / f"t{depth}.tif")
+        files = {"DSC_0001.jpg": made / "a.jpg", "DSC_0002 [8].tif": made / "t8.tif",
+                 "DSC_0003 編集.TIF": made / "t16.tif"}
+        if fixtures:
+            jpegs = [f for f in sorted((fixtures / "JPEG_varied").iterdir())
+                     if f.suffix.lower() in (".jpg", ".jpeg") and 10_000 < f.stat().st_size
+                     and not f.name.startswith("not_a_jpeg")]
+            tiffs = [f for f in sorted((fixtures / "TIFF_scans_varied").iterdir())
+                     if f.suffix.lower() in (".tif", ".tiff") and f.stat().st_size < 60_000_000
+                     and f.name.startswith(("rgb8_silverfast", "gray8", "rgb16_noicc"))]
+            files.update({f.name: f for f in jpegs[:12] + tiffs[:4]})
+        s.mkdir(parents=True)
+        for name, source in files.items():
+            shutil.copyfile(source, s / name)
+            export = s / "_EXPORT" / f"{Path(name).stem}_v1.jpg"
+            export.parent.mkdir(exist_ok=True)
+            data = (made / "a.jpg").read_bytes()
+            text = name.encode("utf-8")
+            export.write_bytes(data[:2] + b"\xff\xfe" + (len(text) + 2).to_bytes(2, "big") + text
+                               + data[2:])
+        return s
+
+    def compare(self, root, restored, label):
+        b, src = self.b, [f for f in root.rglob("*") if f.is_file()]
+        jpegs = [f for f in src if f.suffix.lower() in (".jpg", ".jpeg")]
+        tiffs = [f for f in src if f.suffix.lower() in (".tif", ".tiff")]
+        def back(f):
+            return restored / f.relative_to(root)
+        bad = [f.name for f in jpegs
+               if not back(f).is_file() or back(f).read_bytes() != f.read_bytes()]
+        b.check(f"{label}: {len(jpegs)} JPEG come back byte for byte", not bad, ", ".join(bad))
+        bad = [f.name for f in tiffs
+               if not back(f).is_file() or self.pixels(back(f)) != self.pixels(f)]
+        b.check(f"{label}: {len(tiffs)} TIFF come back pixel for pixel", not bad, ", ".join(bad))
+
+    def round_trip(self, fixtures):
+        b, run, work = self.b, self.run, self.work
+        b.section("TIFF and JPEG kept as JXL (jxl-photo.exe in a hostile folder; no Python, djxl or "
+                  "ExifTool on PATH)")
+        for tool in ("djxl", "cjxl", "exiftool"):
+            if shutil.which(tool, path=self.env["PATH"]):
+                b.check(f"no {tool} on the PATH the program gets", False)
+        root = work / "J"
+        session = self.session(root, fixtures)
+        before = _snapshot(root)
+        dest = work / "JH バックアップ [x] 5%"
+        dest.mkdir()
+        common = ["backup", "--source", root / "2026", "--base", root, "--dest", dest,
+                  "--tiff", "jxl", "--jpeg", "jxl", "--jxlphoto", self.jxlphoto]
+        total = len(before)
+        rc, out = run("jxl-dry-run", [*common, "--dry-run"])
+        b.check("--dry-run: rc 0, nothing written", rc == 0 and not any(dest.iterdir()), f"rc={rc}")
+        rc, out = run("jxl-backup", [*common, "--yes"])
+        kept = _stored(dest)
+        n_tiff = sum(1 for f in before if f.lower().endswith((".tif", ".tiff")))
+        b.check(f"backup: rc 0, every one of the {total} files is a JXL, in serve mode",
+                rc == 0 and f"{total} converted ({n_tiff} TIFF" in out and "serve mode" in out
+                and all(n.endswith(".jxl") for n in kept), f"rc={rc}")
+        b.check("djxl was found in jxl-photo.exe's own folder", "djxl proves" in out)
+        rc, out = run("jxl-again", [*common, "--yes"])
+        b.check("re-run: rc 0, nothing converted again", rc == 0 and _stored(dest) == kept
+                and " converted (" not in out, f"rc={rc}")
+        rc, out = run("jxl-verify-full", [*common, "--verify", "full"])
+        b.check("--verify full: rc 0", rc == 0, f"rc={rc}")
+        tools = dest / "_photo_backup" / "tools"
+        copy = [d for d in tools.iterdir() if d.name.startswith("jxl-photo")]
+        b.check("jxl-photo.exe and photo-backup's scripts are kept in the backup",
+                len(copy) == 1 and (copy[0] / "jxl-photo.exe").is_file()
+                and any(tools.glob("photo-backup */mirror_backup.py")))
+
+        out1 = work / "JR given"
+        rc, out = run("jxl-restore", ["restore", "--backup", dest, "--to", out1, "--yes",
+                                      "--jxlphoto", self.jxlphoto])
+        b.check("restore with --jxlphoto: rc 0", rc == 0, f"rc={rc}")
+        self.compare(root, out1, "restore with --jxlphoto")
+        out2 = work / "JR kept [伊豆沼] 100%"
+        kept_before = _snapshot(copy[0])
+        rc, out = run("jxl-restore-kept", ["restore", "--backup", dest, "--to", out2, "--yes"])
+        b.check("restore with the copy kept in the backup: rc 0, it says so",
+                rc == 0 and "kept in the backup" in out, f"rc={rc}")
+        self.compare(root, out2, "restore with the kept copy")
+        b.check("the kept copy was not changed by running it", _snapshot(copy[0]) == kept_before)
+
+        jdest = work / "JH3"
+        run("jxl-jpeg-only", ["backup", "--source", root / "2026", "--base", root, "--dest", jdest,
+                              "--jpeg", "jxl", "--jxlphoto", self.jxlphoto, "--yes"])
+        out3 = work / "JR3"
+        rc, out = run("jxl-jpeg-only-restore", ["restore", "--backup", jdest, "--to", out3, "--yes"])
+        b.check("a backup of JPEG as JXL only, restored with the kept copy: rc 0", rc == 0, f"rc={rc}")
+        self.compare(root, out3, "JPEG only")
+
+        manifest = work / "jxl.csv"
+        manifest.write_text(f"Folder,Mode,Originals,Mirror,Tiff,Jpeg\n{root / '2026'},2+,raw+jpeg,,"
+                            f"jxl,jxl\n", encoding="utf-8")
+        mdest = work / "JH4"
+        rc, out = run("jxl-mirror", ["mirror", "--manifest", manifest, "--dest", mdest, "--yes",
+                                     "--jxlphoto", self.jxlphoto])
+        got = _stored(mdest)
+        b.check("mirror with Tiff=jxl, Jpeg=jxl: rc 0, every file is a JXL",
+                rc == 0 and got and all(n.endswith(".jxl") for n in got), f"rc={rc} {len(got)}")
+        # The way most people set it: once, in the menu; a preset then uses it.
+        pdest, config = work / "JH5", work / "config.json"
+        config.write_text(json.dumps({"presets": {"JXL": {
+            "kind": "mirror", "manifest": str(manifest), "dest": str(pdest),
+            "captureone": False}}}), encoding="utf-8")
+        plain = str(self.package / "jxl-photo.exe")
+        rc, out = _talk(self.exe, [], self.env, work, [
+            ("[0] Exit", "4"), ("Set where jxl-photo is", "y"), ("type - for none", plain),
+            ("Set where the conversions run", "n"), ("Turn the conversion", "n")])
+        (work / "_exe_logs" / "menu-settings.log").write_text(out, encoding="utf-8")
+        b.check("menu [4] Settings: the path of jxl-photo.exe is accepted and remembered",
+                "Not saved" not in out and "Traceback" not in out
+                and json.loads(config.read_text(encoding="utf-8")).get("jxlphoto") == plain)
+        rc, out = run("jxl-menu-preset", ["--run-preset", "JXL"])
+        got = _stored(pdest)
+        b.check("a preset then keeps TIFF and JPEG as JXL: rc 0",
+                rc == 0 and got and all(n.endswith(".jxl") for n in got), f"rc={rc} {len(got)}")
+        b.check("the photos are byte for byte the same", _snapshot(root) == before)
+        self.root, self.total = root, total
+        self.single_calls("jxl-photo.exe", self.jxlphoto, {})
+
+    def single_calls(self, name, jxlphoto, extra_env):
+        """One jxl-photo per file (JXLPHOTO_SERVE = False) and each JPEG made
+        again by jxl-photo, not by djxl (DJXL = "none")."""
+        b, tag = self.b, "exe" if name.endswith(".exe") else "py"
+        sb = self.exe.parent / "scripts" / "selective_backup.py"
+        text = sb.read_text(encoding="utf-8")
+        edited = re.sub(r'^DJXL = ""', 'DJXL = "none"',
+                        re.sub(r"^JXLPHOTO_SERVE = True", "JXLPHOTO_SERVE = False", text,
+                               flags=re.M), flags=re.M)
+        sb.write_text(edited, encoding="utf-8")
+        try:
+            dest, restored = self.work / f"SH {tag}", self.work / f"SR {tag}"
+            rc, out = self.run(f"single-{tag}-backup", [
+                "backup", "--source", self.root / "2026", "--base", self.root, "--dest", dest,
+                "--tiff", "jxl", "--jpeg", "jxl", "--jxlphoto", jxlphoto, "--yes"],
+                extra_env=extra_env)
+            b.check(f"one {name} per file, no serve mode: rc 0, {self.total} converted",
+                    rc == 0 and f"{self.total} converted" in out and "serve mode" not in out
+                    and "djxl proves" not in out, f"rc={rc}")
+            rc, out = self.run(f"single-{tag}-restore", ["restore", "--backup", dest, "--to",
+                                                         restored, "--yes"], extra_env=extra_env)
+            b.check(f"one kept {name} per file: restore, rc 0", rc == 0, f"rc={rc}")
+            self.compare(self.root, restored, f"one {name} per file")
+        finally:
+            sb.write_text(text, encoding="utf-8")
+
+    def with_python(self, scripts):
+        b, run, work = self.b, self.run, self.work
+        b.section("jxl_photo.py, with the Python of this computer")
+        folder = work / "jxl py [伊豆沼]"
+        shutil.copytree(scripts, folder, ignore=shutil.ignore_patterns(".git", "tests", "docs",
+                                                                       "tools", "__pycache__"))
+        script = folder / "jxl_photo.py"
+        # A jxl_photo.py finds its tools on PATH, as with the Python version.
+        tools = [str(self.package / "tools" / name) for name in ("libjxl", "exiftool", "imagemagick")]
+        path = os.pathsep.join([self.env["PATH"], *tools])
+        chosen = {"PATH": path, "PHOTOBACKUP_PYTHON": sys.executable}
+        on_path = {"PATH": os.pathsep.join([path, str(Path(sys.executable).parent)])}
+        dest = work / "PH"
+        common = ["backup", "--source", self.root / "2026", "--base", self.root, "--tiff", "jxl",
+                  "--jpeg", "jxl", "--jxlphoto", script, "--yes", "--dest"]
+        rc, out = run("py-backup", [*common, dest], extra_env=on_path)
+        b.check(f"backup, python.exe on PATH: rc 0, {self.total} converted in serve mode",
+                rc == 0 and f"{self.total} converted" in out and "serve mode" in out, f"rc={rc}")
+        kept = dest / "_photo_backup" / "tools"
+        b.check("jxl_photo.py is kept in the backup", any(kept.glob("jxl-photo */jxl_photo.py")))
+        restored = work / "PR"
+        rc, out = run("py-restore-kept", ["restore", "--backup", dest, "--to", restored, "--yes"],
+                      extra_env=chosen)
+        b.check("restore with the kept jxl_photo.py, PHOTOBACKUP_PYTHON: rc 0",
+                rc == 0 and "kept in the backup" in out and "jxl_photo.py" in out, f"rc={rc}")
+        self.compare(self.root, restored, "restore with the kept jxl_photo.py")
+        b.check("no __pycache__ in the backup or beside the scripts",
+                not list(dest.rglob("__pycache__")) and not list(folder.rglob("__pycache__")))
+        self.single_calls("jxl_photo.py", script, chosen)
+        # A file that cannot be converted: jxl-photo's own log of it is found by
+        # the number of its process, so that process must be the direct child.
+        bad = work / "B" / "2026" / "260303_Bad" / "_EXPORT" / "DSC_0009.jpg"
+        bad.parent.mkdir(parents=True)
+        good = (work / "_made" / "a.jpg").read_bytes()
+        bad.write_bytes(good[:len(good) // 2])
+        rc, out = run("py-bad-jpeg", ["backup", "--source", work / "B" / "2026", "--base", work / "B",
+                                      "--dest", work / "BH", "--jpeg", "jxl", "--jxlphoto", script,
+                                      "--yes"], extra_env=chosen)
+        b.check("a cut JPEG: rc 1, copied as it is, jxl-photo's log of it is kept",
+                rc == 1 and any(n.endswith("DSC_0009.jpg") for n in _stored(work / "BH"))
+                and any((work / "Logs" / "jxl-photo").glob("*DSC_0009.jpg*.log")), f"rc={rc}")
+        self.py = (script, chosen)
+        none = {"PATH": path, "PHOTOBACKUP_PYTHON": str(work / "no python.exe")}
+        dest2 = work / "PH2"
+        rc, out = run("py-no-python", [*common, dest2], extra_env=none)
+        b.check("no Python: the backup is refused (rc 2), the reason is said, nothing written",
+                rc == 2 and "is not a Python" in out and not dest2.exists(), f"rc={rc}")
+        rc, out = run("py-no-python-restore", ["restore", "--backup", dest, "--to", work / "PR2",
+                                               "--yes"], extra_env=none)
+        jpegs = [f for f in (work / "PR2").rglob("*") if f.suffix.lower() in (".jpg", ".jpeg")]
+        b.check("no Python: the restore gives the JPEG back and says what the TIFF need",
+                "is not a Python" in out and "NEEDS_JXLPHOTO" in out and jpegs, f"rc={rc}")
+        rc, out = run("py-no-python-other", ["restore", "--backup", dest, "--to", work / "PR3",
+                                             "--yes", "--jxlphoto", self.jxlphoto], extra_env=none)
+        b.check("no Python, --jxlphoto jxl-photo.exe: the same backup is restored whole", rc == 0,
+                f"rc={rc}")
+        self.compare(self.root, work / "PR3", "a backup made with jxl_photo.py")
+
+    def stop(self, tag, dest, args, count, hard=False, extra_env=None):
+        """Start a backup, stop it once `count` files are in `dest`: the helper's report."""
+        logs = self.work / "_exe_logs"
+        report = logs / f"{tag}.json"
+        subprocess.run([sys.executable, "-c", _CTRL_C, str(report), str(logs / f"{tag}.log"),
+                        str(dest), str(count), "hard" if hard else "ctrl-c", str(self.exe),
+                        *map(str, args)], env={**self.env, **(extra_env or {})}, cwd=str(self.work),
+                       creationflags=subprocess.CREATE_NO_WINDOW, timeout=900, check=True)
+        said = json.loads(report.read_text())
+        print(f"   [{tag}] {said}", flush=True)
+        return said, (logs / f"{tag}.log").read_text(encoding="utf-8", errors="replace")
+
+    def stop_and_resume(self):
+        b, run, work = self.b, self.run, self.work
+        b.section("Ctrl+C, a hard stop and --resume")
+        root = work / "R"
+        export = root / "2026" / "260202_Longo" / "_EXPORT"
+        export.mkdir(parents=True)
+        big = work / "_made" / "big.jpg"
+        self.magick("-size", "4500x3000", "plasma:red-blue", "-quality", "95", big)
+        data, total = big.read_bytes(), 80
+        for i in range(total):              # one picture, a comment of its own in each
+            text = f"photo {i:04d}".encode()
+            (export / f"DSC_{i:04d}.jpg").write_bytes(
+                data[:2] + b"\xff\xfe" + (len(text) + 2).to_bytes(2, "big") + text + data[2:])
+        cases = [("ctrl-c", False, self.jxlphoto, {}), ("hard-stop", True, self.jxlphoto, {})]
+        if self.py:
+            cases.append(("ctrl-c-py", False, *self.py))
+        for tag, hard, jxlphoto, extra_env in cases:
+            dest = work / f"RH {tag}"
+            common = ["backup", "--source", root / "2026", "--base", root, "--dest", dest,
+                      "--jpeg", "jxl", "--jxlphoto", jxlphoto, "--yes"]
+            said, out = self.stop(tag, dest, common, 5, hard, extra_env)
+            done = len(_stored(dest))
+            b.check(f"{tag}: it was at work (converters running) and opened no console window",
+                    said["ended_before"] is None and said["running"] > 1 and said["consoles"] == 0,
+                    str(said))
+            if hard:
+                b.check(f"hard-stop: ended in the middle ({done} of {total} files)", 0 < done < total)
+            else:
+                b.check(f"{tag}: rc 130 in {said['after_s']} s, no traceback, in the middle ({done} "
+                        f"of {total} files)", said["rc"] == 130 and said["after_s"] < 60
+                        and "Traceback" not in out and 0 < done < total, str(said))
+            left = _left_behind(work)
+            b.check(f"{tag}: no process left behind", not left, "; ".join(left)[:300])
+            rc, out = run(f"{tag}-resume", [*common, "--resume"], extra_env=extra_env)
+            b.check(f"{tag}: --resume, rc 0, all {total} files are in the backup, the ones done were "
+                    "not made again", rc == 0 and len(_stored(dest)) == total
+                    and f"{total} converted" not in out, f"rc={rc} {len(_stored(dest))}")
+            rc, out = run(f"{tag}-verify", [*common[:-1], "--verify", "full"],
+                          extra_env=extra_env)
+            b.check(f"{tag}: --verify full after it, rc 0", rc == 0, f"rc={rc}")
+            restored = work / f"RR {tag}"
+            rc, out = run(f"{tag}-restore", ["restore", "--backup", dest, "--to", restored, "--yes"],
+                          extra_env=extra_env)
+            b.check(f"{tag}: restore, rc 0, every JPEG byte for byte", rc == 0 and all(
+                (restored / f.relative_to(root)).read_bytes() == f.read_bytes()
+                for f in export.iterdir()), f"rc={rc}")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--app", help="the unzipped package (default: newest in dist/)")
     p.add_argument("--work", help="scratch folder (default: in %%TEMP%%)")
     p.add_argument("--real", help="a real photo folder: dry-run only")
+    p.add_argument("--jxlphoto", help="the unzipped jxl-photo-exe package")
+    p.add_argument("--jxlphoto-py", help="a folder with jxl_photo.py")
+    p.add_argument("--fixtures", help="real photos: JPEG_varied\\ and TIFF_scans_varied\\")
     p.add_argument("--keep", action="store_true", help="keep the scratch folder")
     a = p.parse_args()
 
@@ -150,6 +650,7 @@ def main():
     if work.exists() and any(work.iterdir()):
         sys.exit(f"--work must be empty or new: {work}")
     work.mkdir(parents=True, exist_ok=True)
+    work = work.resolve()       # no 8.3 names: the processes are looked up by this path
     b = Battery()
     started = time.time()
 
@@ -161,7 +662,7 @@ def main():
     version = re.search(r'^__version__ = "([^"]+)"',
                         (scripts / "photo_backup.py").read_text(encoding="utf-8"), re.M).group(1)
     env = _env(work)
-    log_dir = work / "localappdata" / "photo-backup" / "Logs"
+    log_dir = work / "Logs"
     logs = work / "_exe_logs"
     logs.mkdir()
 
@@ -189,10 +690,32 @@ def main():
     rc, out = run("help", ["--help"])
     b.check("--help: the menu's own help", rc == 0 and "--run-preset" in out, f"rc={rc}")
     for name, prog in (("backup", "selective_backup.py"), ("manifest", "manifest_backup.py"),
-                       ("restore", "restore_backup.py"), ("captureone", "captureone_backup.py")):
+                       ("restore", "restore_backup.py"), ("captureone", "captureone_backup.py"),
+                       ("mirror", "mirror_backup.py")):
         rc, out = run(f"{name}-version", [name, "--version"])
         b.check(f"{name} --version: {prog} {version}",
                 rc == 0 and prog in out and version in out, out.strip())
+    # Capture One's restore refuses to run inside a Windows package (a Store app):
+    # the program must not be one. The one it is started from may be (a terminal
+    # of the Store), so it is compared with this battery's own Python.
+    probe = scripts / "_probe.py"
+    ask = "import ctypes; n = ctypes.c_uint32(0); print('PACKAGE', " \
+          "ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(n), None))"
+    probe.write_text(ask, encoding="utf-8")
+    rc, out = run("package", [probe])
+    probe.unlink()
+    own = subprocess.run([sys.executable, "-c", ask], capture_output=True, text=True).stdout
+    b.check("Capture One's restore: the program is not a Windows package",
+            rc == 0 and out.strip() and out.strip() == own.strip(), f"{out.strip()} / {own.strip()}")
+    source_zip = ROOT / "deps" / f"photo-backup-v{version}.zip"
+    if source_zip.is_file():
+        with zipfile.ZipFile(source_zip) as zf:
+            top = zf.namelist()[0].split("/")[0]
+            published = {f.name: zf.read(f"{top}/{f.name}") for f in scripts.iterdir()}
+        b.check(f"the {len(published)} files of scripts\\ are those of the tag v{version}, byte for "
+                "byte", all((scripts / n).read_bytes() == data for n, data in published.items()))
+    else:
+        b.skips.append(f"{source_zip.name} not in deps/: scripts\\ was not compared with the tag")
     rc, out = run("not-bundled", [str(work / "x.py")])
     b.check("a .py outside scripts\\ is refused", rc != 0 and "not one of the bundled" in out,
             f"rc={rc}")
@@ -208,7 +731,7 @@ def main():
     longest = max(len(str(dest)) + len(k) + 1 for k in before)
     common = ["--source", g / "2025", "--dest", dest, "--base", g]
     rc, out = run("backup-dry-run", ["backup", *common, "--dry-run"])
-    m = re.search(r"Plan:\s+NEW (\d+) files", out)
+    m = re.search(r"copy \(new\)\s+(\d+)", out)
     planned = int(m.group(1)) if m else 0
     b.check("dry-run: rc 0, a NEW count", rc == 0 and planned > 0, f"rc={rc} planned={planned}")
     b.check("dry-run wrote nothing to the destination", not any(dest.iterdir()))
@@ -228,8 +751,9 @@ def main():
     same = all(f.read_bytes() == (g / f.relative_to(dest)).read_bytes() for f in copied)
     b.check("every copy has the bytes of its source", same)
     rc, out = run("backup-again", ["backup", *common, "--yes"])
-    b.check(f"re-run: UP_TO_DATE {planned}, nothing copied",
-            rc == 0 and f"UP_TO_DATE {planned}" in out and "NEW 0 files" in out, f"rc={rc}")
+    b.check(f"re-run: {planned} already the same, nothing copied",
+            rc == 0 and re.search(rf"already the same\s+{planned}\b", out)
+            and re.search(r"copy \(new\)\s+0\b", out), f"rc={rc}")
     rc, out = run("verify-full", ["backup", *common, "--verify", "full"])
     b.check(f"verify full: OK {planned}", rc == 0 and f"OK {planned}" in out, f"rc={rc}")
     restored = work / "restored [伊豆沼]"
@@ -294,6 +818,9 @@ def main():
     b.check("--run-preset: rc 0, the backend ran as a child process (menu -> exe -> script)",
             rc == 0 and "copied" in out and any(pdest.rglob("*.NEF")), f"rc={rc}")
 
+    # ---- the mirror ------------------------------------------------------------------------
+    _mirror_section(b, run, work, env, exe)
+
     # ---- the settings at the top of the scripts are the ones that run -------------------
     b.section("an edited setting reaches every backend")
     sb = scripts / "selective_backup.py"
@@ -308,6 +835,27 @@ def main():
                     f"rc={rc}")
         sb.write_text(text, encoding="utf-8")
 
+    # ---- TIFF and JPEG kept as JXL ----------------------------------------------------------
+    if a.jxlphoto:
+        # The converters at the same time: a choice of this battery, made as a
+        # user would (the setting at the top of the script), put back at the end.
+        text = sb.read_text(encoding="utf-8")
+        few = re.sub(r"^JXL_TIFF_WORKERS = 0", "JXL_TIFF_WORKERS = 2",
+                     re.sub(r"^JXL_WORKERS = 0", f"JXL_WORKERS = {JXL_WORKERS}", text, flags=re.M),
+                     flags=re.M)
+        sb.write_text(few, encoding="utf-8")
+        jxl = _Jxl(b, run, work, env, exe, Path(a.jxlphoto))
+        jxl.round_trip(Path(a.fixtures) if a.fixtures else None)
+        if a.jxlphoto_py:
+            jxl.with_python(Path(a.jxlphoto_py))
+        else:
+            b.skips.append("no --jxlphoto-py folder: jxl_photo.py through Python was not run")
+        jxl.stop_and_resume()
+        sb.write_text(text, encoding="utf-8")
+    else:
+        b.skips.append("no --jxlphoto folder: TIFF and JPEG kept as JXL, Ctrl+C and --resume "
+                       "were not run")
+
     # ---- a real folder, read only ---------------------------------------------------------
     if a.real:
         b.section("a real photo folder (dry-run only)")
@@ -316,7 +864,7 @@ def main():
         rdest = work / "H5"
         rdest.mkdir()
         rc, out = run("real-dry-run", ["backup", "--source", real, "--dest", rdest, "--dry-run"])
-        m = re.search(r"Plan:\s+NEW (\d+) files", out)
+        m = re.search(r"copy \(new\)\s+(\d+)", out)
         b.check(f"dry-run: rc 0, NEW {m.group(1) if m else '?'} files",
                 rc == 0 and m and int(m.group(1)) > 0, f"rc={rc}")
         b.check("nothing written to the destination", not any(rdest.iterdir()))
@@ -327,11 +875,13 @@ def main():
     # ---- what the program left -------------------------------------------------------------
     b.section("what the program left")
     b.check("the synthetic source tree is byte for byte the same", _snapshot(g) == before)
-    b.check(f"logs in %LOCALAPPDATA%\\photo-backup\\Logs ({len(list(log_dir.glob('*')))} files)",
+    b.check(f"the logs are in PHOTOBACKUP_LOG_DIR ({len(list(log_dir.glob('*')))} files)",
             log_dir.is_dir() and any(log_dir.glob("*.log")))
     b.check("nothing written into the program folder",
             not (scripts / "Logs").exists() and not (app / "Logs").exists()
             and not list(app.rglob("__pycache__")))
+    left = _left_behind(work)
+    b.check("no process left behind", not left, "; ".join(left)[:300])
 
     # ---- report ------------------------------------------------------------------------------
     passed = sum(1 for r in b.results if r[2])

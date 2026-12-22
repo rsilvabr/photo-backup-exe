@@ -6,8 +6,9 @@ of a published photo-backup tag.
 Everything downloaded is pinned: the photo-backup scripts come from the tag
 below (the `__version__` of each script must match it). A virtual environment
 in .venv holds the pinned Python packages and PyInstaller, so the system
-Python is not touched. photo-backup calls no outside tool (robocopy and
-tasklist are part of Windows), so nothing else is bundled.
+Python is not touched. The tools photo-backup calls are part of Windows
+(robocopy, tasklist, taskkill), except jxl-photo, for TIFF and JPEG kept as
+JXL: it is a program of its own (jxl-photo-exe) and is not bundled.
 
     python build.py --scripts-from <folder>
 
@@ -26,8 +27,8 @@ import zipfile
 from pathlib import Path
 
 # --- settings --------------------------------------------------------------
-PHOTOBACKUP_TAG = "v0.13.2"
-# Package revision for this photo-backup tag: v0.13.2 + 1 -> release "v0.13.2-exe1".
+PHOTOBACKUP_TAG = "v0.14.0"
+# Package revision for this photo-backup tag: v0.14.0 + 1 -> release "v0.14.0-exe1".
 PACKAGE_REVISION = 1
 REQUIREMENTS = ["rich==15.0.0", "pyinstaller==6.22.2"]
 # ---------------------------------------------------------------------------
@@ -35,11 +36,11 @@ REQUIREMENTS = ["rich==15.0.0", "pyinstaller==6.22.2"]
 ROOT = Path(__file__).resolve().parent
 DEPS, BUILD, DIST = ROOT / "deps", ROOT / "build", ROOT / "dist"
 VENV = ROOT / ".venv"
-# The menu and the four backends it starts, each with `__version__`. Left out:
+# The menu and the five backends it starts, each with `__version__`. Left out:
 # mobile_backup.py (a separate tool, not reached from the menu, that needs
 # ExifTool) and the tests.
 SCRIPT_NAMES = ["photo_backup.py", "selective_backup.py", "manifest_backup.py",
-                "restore_backup.py", "captureone_backup.py"]
+                "restore_backup.py", "captureone_backup.py", "mirror_backup.py"]
 # Read by the scripts from their own folder: the modes table and the example
 # manifest the README points at.
 DATA_NAMES = ["backup_modes.csv", "backup_manifest.example.csv"]

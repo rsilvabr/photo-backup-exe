@@ -6,13 +6,37 @@ itself is in [its version history](https://github.com/rsilvabr/photo-backup/blob
 
 | Version | Date | photo-backup | Highlights |
 |---------|------|--------------|------------|
-| **[v0.13.2-exe1](#v0132-exe1)** | 2026-11-12 | v0.13.2 | photo-backup v0.13.2 |
+| **[v0.14.0-exe1](#v0140-exe1)** | 2026-12-22 | v0.14.0 | The mirror, TIFF and JPEG kept as JXL through jxl-photo, `--resume` |
+| [v0.13.2-exe1](#v0132-exe1) | 2026-11-12 | v0.13.2 | photo-backup v0.13.2 |
 | [v0.13.1-exe1](#v0131-exe1) | 2026-11-11 | v0.13.1 | photo-backup v0.13.1 |
 | [v0.13.0-exe1](#v0130-exe1) | 2026-11-11 | v0.13.0 | photo-backup v0.13.0 |
 | [v0.12.1-exe1](#v0121-exe1) | 2026-11-11 | v0.12.1 | photo-backup v0.12.1 |
 | [v0.12.0-exe1](#v0120-exe1) | 2026-11-10 | v0.12.0 | First package |
 
 ---
+
+## v0.14.0-exe1
+
+*2026-12-22*
+
+- Packages photo-backup
+  [v0.14.0](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.0)
+  (a mirror that follows a manifest, with a 30-day trash; TIFF and JPEG kept as
+  JPEG XL in the backup and given back under their own names; `--resume` after a
+  stop).
+- `mirror_backup.py` is in the package: `photo-backup.exe mirror ...`, and
+  `[8] Mirror` in the menu.
+- **jxl-photo, for TIFF and JPEG kept as JXL**, is not in the package: point
+  `[4] Settings` at the `jxl-photo.exe` of
+  [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases)
+  v2.31.2-exe1 or newer. No Python is needed, and its own djxl is used when
+  `PATH` has none.
+- A `jxl_photo.py` works too, with a Python installed on the computer: the
+  program finds it (`PHOTOBACKUP_PYTHON` names one), or says what is missing.
+  The same for the copy of jxl-photo a backup keeps.
+  [How](how_it_works.md#starting-jxl-photo)
+- The battery also covers the mirror, the JXL round trips, Ctrl+C, a hard stop
+  and `--resume`; GitHub Actions runs it with the published jxl-photo-exe.
 
 ## v0.13.2-exe1
 

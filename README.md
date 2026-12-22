@@ -9,8 +9,8 @@
 > the two. The program here is a newer way of packaging the same scripts,
 > meant for people who would rather not install Python.
 
-**Current version: v0.13.2-exe1** (2026-11-12) · packages photo-backup
-[v0.13.2](https://github.com/rsilvabr/photo-backup/releases/tag/v0.13.2) ·
+**Current version: v0.14.0-exe1** (2026-12-22) · packages photo-backup
+[v0.14.0](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.0) ·
 [All releases](docs/version_history.md) · [How it works](docs/how_it_works.md) ·
 [Bug tracking](docs/bug_tracking.md)
 
@@ -21,6 +21,7 @@
 - [What it is](#what-it-is)
 - [Download and first run](#download-and-first-run) · [Verifying a download](#verifying-a-download)
 - [Command line](#command-line)
+- [TIFF and JPEG kept as JXL: jxl-photo](#tiff-and-jpeg-kept-as-jxl-jxl-photo)
 - [Where settings, presets and logs go](#where-settings-presets-and-logs-go)
 - [Changing a setting](#changing-a-setting)
 - [Updating and removing](#updating-and-removing)
@@ -37,15 +38,16 @@
 photo-backup is a selective backup for photographers' archives: it backs up
 the photos you exported — the exports, the RAW / camera JPEG / edited TIFF
 and sidecars they came from, and your Capture One and NX Studio edits — and
-leaves the outtakes behind. The source is read-only and nothing on the
-destination is ever deleted. Everything it does is described in its own
+leaves the outtakes behind. The source is read-only, and nothing leaves the
+backup unless you ask for it (the mirror, or a limit of days you set for old
+versions). Everything it does is described in its own
 [README](https://github.com/rsilvabr/photo-backup#readme); this repository
 only packages it:
 
-- The menu (`photo_backup.py`) and the four scripts it starts
-  (`selective_backup.py`, `manifest_backup.py`, `restore_backup.py`,
-  `captureone_backup.py`) are **byte-for-byte** those of the photo-backup
-  release named above, with the modes table (`backup_modes.csv`) and the
+- The menu (`photo_backup.py`) and the five scripts it starts
+  (`selective_backup.py`, `manifest_backup.py`, `mirror_backup.py`,
+  `restore_backup.py`, `captureone_backup.py`) are **byte-for-byte** those of
+  the photo-backup release named above, with the modes table (`backup_modes.csv`) and the
   example manifest. No feature is added or removed.
 - A small launcher starts them and sends the logs to your user folder
   ([below](#where-settings-presets-and-logs-go)).
@@ -53,7 +55,8 @@ only packages it:
   (`v0.12.0-exe1` = photo-backup v0.12.0, first package of it).
 
 Not included: `mobile_backup.py`, a separate tool that the menu does not
-start and that needs ExifTool.
+start and that needs ExifTool; and jxl-photo, which only TIFF and JPEG kept as
+JXL need ([below](#tiff-and-jpeg-kept-as-jxl-jxl-photo)).
 
 ## Download and first run
 
@@ -75,7 +78,7 @@ GitHub records a build attestation for the zip and `photo-backup.exe`. With
 the [GitHub CLI](https://cli.github.com/):
 
 ```
-gh attestation verify photo-backup-0.13.2-exe1-x64.zip --repo rsilvabr/photo-backup-exe
+gh attestation verify photo-backup-0.14.0-exe1-x64.zip --repo rsilvabr/photo-backup-exe
 ```
 
 It names the commit and the workflow run the file came from, and fails for a
@@ -91,25 +94,61 @@ photo-backup.exe --run-preset "NIGHTLY H"         a preset saved in the menu, un
 photo-backup.exe --list-presets
 photo-backup.exe backup     --source G:\2025 --dest H:\PHOTO_BACKUP --dry-run   (selective_backup.py)
 photo-backup.exe manifest   --manifest D:\backup_manifest.csv --analyze        (manifest_backup.py)
+photo-backup.exe mirror     --manifest D:\backup_manifest.csv --dest H:\MIRROR --dry-run  (mirror_backup.py)
 photo-backup.exe restore    --backup H:\PHOTO_BACKUP --to D:\Restored          (restore_backup.py)
 photo-backup.exe captureone --dest H:\PHOTO_BACKUP                             (captureone_backup.py)
 ```
 
-Each `backup`/`manifest`/`restore`/`captureone` line takes exactly what the
+Each `backup`/`manifest`/`mirror`/`restore`/`captureone` line takes exactly what the
 matching script takes: photo-backup's documentation applies word for word —
 replace `python selective_backup.py` with `photo-backup.exe backup`, and so
 on. Exit codes are the scripts' own (0 = everything fine, 1 = problems
 found, 2 = refused before starting).
 
-Where photo-backup's menu or its files print a `python <script>.py` command
-line (the hint after saving a preset, `WHERE_EACH_FOLDER_GOES.txt` in a
-Capture One backup), use the line above instead.
+The command lines the program prints (after saving a preset, in a Capture One
+backup's `WHERE_EACH_FOLDER_GOES.txt`) are already the ones above. Only the
+`HOW TO RESTORE.txt` of a backup's `_photo_backup\tools` names the Python
+scripts, which are what is kept there.
 
 A preset can be run from a scheduled task or a shortcut:
 
 ```
 "D:\Programs\photo-backup\photo-backup.exe" --run-preset "NIGHTLY H"
 ```
+
+## TIFF and JPEG kept as JXL: jxl-photo
+
+photo-backup can keep TIFF and JPEG files as JPEG XL in the backup, and give
+them back under their own names on restore
+([how](https://github.com/rsilvabr/photo-backup/blob/v0.14.0/docs/tiff_to_jxl.md)).
+It does that through jxl-photo, **2.31.2 or newer**, a separate program that
+**this package does not include**. Plain copies need nothing else.
+
+1. Download [jxl-photo-exe](https://github.com/rsilvabr/jxl-photo-exe/releases)
+   (v2.31.2-exe1 or newer) and unzip it to a folder of its own. It brings
+   everything it needs; no Python.
+2. In the menu, `[4] Settings`, give the path of its `jxl-photo.exe`; or use
+   `--jxlphoto D:\Programs\jxl-photo\jxl-photo.exe` on the command line.
+
+libjxl's `djxl`, which photo-backup wants on `PATH` for the TIFF, is taken from
+that `jxl-photo.exe`'s folder when `PATH` has none.
+
+**With Python on the computer**, the path can also be a `jxl_photo.py`. The
+program runs it with that Python: the first `python.exe` on `PATH`, then the
+installed ones, that has the packages jxl-photo needs (set
+`PHOTOBACKUP_PYTHON` to the path of a `python.exe` to choose one yourself; the
+Python of the Microsoft Store is used only that way). cjxl, djxl and ExifTool
+must then be on `PATH`, as for jxl-photo itself. When no Python can run it, the
+program says so and the backup does not start.
+
+**Restoring on another computer.** Each backup keeps the scripts of
+photo-backup and the jxl-photo that was used, in `_photo_backup\tools`. A
+restore finds that jxl-photo by itself. A kept `jxl-photo.exe` runs anywhere
+(about 200 MB, once per version); a kept `jxl_photo.py` needs Python there, or
+`--jxlphoto` with a `jxl-photo.exe`. `photo-backup.exe` itself is not kept,
+only its scripts: name this package's zip in `KEEP_TOOLS_EXTRA` (top of
+`scripts\selective_backup.py`) to keep it in the backup too, or download it
+again.
 
 ## Where settings, presets and logs go
 
@@ -146,26 +185,34 @@ new release.
 | Path | What |
 |---|---|
 | `photo-backup.exe`, `_internal\` | Python 3.12 and the library the menu uses for colours (rich) |
-| `scripts\` | The photo-backup menu and its four scripts, unchanged, with `backup_modes.csv` and `backup_manifest.example.csv` |
+| `scripts\` | The photo-backup menu and its five scripts, unchanged, with `backup_modes.csv` and `backup_manifest.example.csv` |
 | `licenses\` | The licenses of everything above, Python's included |
 
-photo-backup calls no outside program except two that are part of Windows
-(`tasklist`, to see whether Capture One is open; `robocopy`, only inside the
-`RESTORE_CAPTUREONE.cmd` it writes into a backup).
+photo-backup calls programs that are part of Windows (`tasklist`, to see
+whether Capture One is open; `taskkill`, to end a conversion when you press
+Ctrl+C; `robocopy`, only inside the `RESTORE_CAPTUREONE.cmd` it writes into a
+backup) and, when you set it, jxl-photo.
 
 ## Good to know
 
 - **Antivirus:** some engines flag unsigned programs built with PyInstaller.
   This package uses the one-folder layout, the one they object to least; if
   yours quarantines a file, restore it and add the folder as an exception.
-- **Size:** about 28 MB unzipped (14 MB zipped).
+- **Size:** about 26 MB unzipped (13 MB zipped).
 - **Speed:** the copy runs exactly as fast as with Python (the same scripts
   do it).
 - **Paths:** folders with Japanese or Portuguese names, brackets, spaces,
   `%`, `&` and paths past 260 characters are supported and tested, for the
-  photos, the backup and the program's own folder.
+  photos, the backup and the program's own folder. Only the conversions'
+  work folder (`--work-dir`; Windows' temp folder unless you change it) cannot
+  have a `%`: photo-backup refuses it.
+- **Capture One's restore** is refused inside a program of the Microsoft
+  Store. This program is not one, and restores normally; started from a
+  terminal that runs inside such a program, it may be refused: use an ordinary
+  `cmd` or PowerShell window.
 - **No network:** the program reads the folders you point it at and writes
-  only to the destination you choose and its own log folder.
+  only to the destination you choose, its settings file and log folder, and
+  the work folder of the conversions.
 - **Bugs:** a problem with what photo-backup *does* (what is selected, a
   copy, a verify, a restore) belongs in
   [photo-backup's issues](https://github.com/rsilvabr/photo-backup/issues);
@@ -186,12 +233,20 @@ internet" mark, as after unzipping a download in Explorer:
   Portuguese paths, `～`, `%`) to a destination whose paths pass 260
   characters: dry-run, copy, re-run, `--verify full`, restore, every byte
   compared, and the source tree unchanged byte for byte;
+- the mirror: dry run, run, a file gone from the source in the backup's trash,
+  a changed one replaced, from the command line, the menu and a preset;
+- TIFF and JPEG kept as JXL through `jxl-photo.exe` (with `--jxlphoto
+  <unzipped jxl-photo-exe>`), restored with it and with the copy kept in the
+  backup: JPEG byte for byte, TIFF pixel for pixel; `--verify full`; and
+  through a `jxl_photo.py`, with and without a Python (`--jxlphoto-py`);
+- Ctrl+C and a hard stop in the middle of the conversions: no process left
+  behind, no console window opened, `--resume` finishes the backup;
 - a manifest (`--analyze`, copy, `--verify`), Capture One's own files
   (backup, verify, restore) on fake Capture One folders;
 - the menu: started with no input, a preset run unattended (the menu starts
   each script through `photo-backup.exe` itself);
 - a setting edited in `scripts\selective_backup.py` reaching the scripts
-  that import it, and where the logs go;
+  that import it;
 - with `--real <folder>`, a dry-run (read-only) on a real photo folder.
 
 Each release runs it against the zip GitHub built, before the release is
