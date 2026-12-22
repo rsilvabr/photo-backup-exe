@@ -35,14 +35,16 @@
 
 ## What it is
 
-photo-backup is a selective backup for photographers' archives: it backs up
-the photos you exported — the exports, the RAW / camera JPEG / edited TIFF
-and sidecars they came from, and your Capture One and NX Studio edits — and
-leaves the outtakes behind. The source is read-only, and nothing leaves the
-backup unless you ask for it (the mirror, or a limit of days you set for old
-versions). Everything it does is described in its own
-[README](https://github.com/rsilvabr/photo-backup#readme); this repository
-only packages it:
+photo-backup is a selective backup for photographers' archives: it backs up the
+photos you exported — the exports, the RAW / camera JPEG / edited TIFF and
+sidecars they came from, and your Capture One and NX Studio edits — and leaves
+the outtakes behind. The source is read-only. What a backup may delete is
+[a short list](https://github.com/rsilvabr/photo-backup#safety-guarantees): old
+versions and TIFF originals past the days you set or that you choose, a JPEG
+copy whose JXL gives the same bytes back, and, with the mirror, what is gone
+from the source. Everything it does is described in its own
+[README](https://github.com/rsilvabr/photo-backup#readme); this repository only
+packages it:
 
 - The menu (`photo_backup.py`) and the five scripts it starts
   (`selective_backup.py`, `manifest_backup.py`, `mirror_backup.py`,
@@ -144,8 +146,9 @@ program says so and the backup does not start.
 **Restoring on another computer.** Each backup keeps the scripts of
 photo-backup and the jxl-photo that was used, in `_photo_backup\tools`. A
 restore finds that jxl-photo by itself. A kept `jxl-photo.exe` runs anywhere
-(about 200 MB, once per version); a kept `jxl_photo.py` needs Python there, or
-`--jxlphoto` with a `jxl-photo.exe`. `photo-backup.exe` itself is not kept,
+(about 200 MB, once per version); a kept `jxl_photo.py` needs Python with
+jxl-photo's packages, cjxl, djxl and ExifTool there, or `--jxlphoto` with a
+`jxl-photo.exe`. `photo-backup.exe` itself is not kept,
 only its scripts: name this package's zip in `KEEP_TOOLS_EXTRA` (top of
 `scripts\selective_backup.py`) to keep it in the backup too, or download it
 again.
@@ -206,6 +209,12 @@ backup) and, when you set it, jxl-photo.
   photos, the backup and the program's own folder. Only the conversions'
   work folder (`--work-dir`; Windows' temp folder unless you change it) cannot
   have a `%`: photo-backup refuses it.
+- **Changed photos** are copied again only when you answer yes to "Replace
+  originals/exports that changed since the last backup?" (`--update-changed`;
+  default no). Without it the summary counts them under `replace`, but the backup
+  keeps the old version, and the run ends with 0.
+- **The menu stops after your choices without a message:** look at the `TMP`
+  variable. A path of 261 characters or more blocks it.
 - **Capture One's restore** is refused inside a program of the Microsoft
   Store. This program is not one, and restores normally; started from a
   terminal that runs inside such a program, it may be refused: use an ordinary
