@@ -764,6 +764,33 @@ def main():
             len(back) == planned and all(f.read_bytes() == (g / f.relative_to(restored)).read_bytes()
                                          for f in back), f"{len(back)} files")
 
+    # ---- photos that changed since their backup (v0.14.1) ------------------------
+    b.section("changed photos")
+    cg, cdest = work / "CHANGED", work / "H changed"
+    shutil.copytree(g / "2025", cg / "2025")
+    cdest.mkdir()
+    changed = ["backup", "--source", cg / "2025", "--dest", cdest, "--base", cg]
+    rc, _out = run("changed-first", [*changed, "--yes"])
+    twice = [f for f in sorted(cdest.rglob("*.NEF")) if (cg / f.relative_to(cdest)).is_file()][:2]
+    b.check("two RAWs to change are in the backup", rc == 0 and len(twice) == 2, f"rc={rc}")
+    olds = {f: f.read_bytes() for f in twice}
+    for f, new_date in zip(twice, (True, False)):
+        src = cg / f.relative_to(cdest)
+        when = src.stat()
+        src.write_bytes(olds[f][:-1] + bytes([olds[f][-1] ^ 1]))
+        moved = 3600 * 10 ** 9 if new_date else 1600          # as exiftool -P puts a date back
+        os.utime(src, ns=(when.st_atime_ns, when.st_mtime_ns + moved))
+    rc, out = run("changed-nobody", [*changed, "--yes"])           # as a scheduled task
+    b.check("without an answer: rc 1, both left as they were",
+            rc == 1 and all(f.read_bytes() == old for f, old in olds.items()), f"rc={rc}")
+    rc, out = run("changed-yes", [*changed, "--changed", "replace", "--yes"])
+    b.check("with a yes the photo with a new date is replaced",
+            twice[0].read_bytes() == (cg / twice[0].relative_to(cdest)).read_bytes(), f"rc={rc}")
+    kept = [f.read_bytes() for f in cdest.rglob("*.NEF") if "versions" in f.parts]
+    b.check("its old copy is in versions", olds[twice[0]] in kept, f"{len(kept)} files")
+    b.check("the edit that kept its date is named, or replaced on the yes",
+            twice[1].read_bytes() == (cg / twice[1].relative_to(cdest)).read_bytes() or rc == 1, f"rc={rc}")
+
     # ---- a manifest --------------------------------------------------------------
     b.section("manifest")
     manifest = work / "manifest [m].csv"

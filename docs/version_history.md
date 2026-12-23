@@ -6,7 +6,8 @@ itself is in [its version history](https://github.com/rsilvabr/photo-backup/blob
 
 | Version | Date | photo-backup | Highlights |
 |---------|------|--------------|------------|
-| **[v0.14.0-exe1](#v0140-exe1)** | 2026-12-22 | v0.14.0 | The mirror, TIFF and JPEG kept as JXL through jxl-photo, `--resume` |
+| **[v0.14.1-exe1](#v0141-exe1)** | 2026-12-23 | v0.14.1 | Changed photos are asked about, edits that keep the date are seen |
+| [v0.14.0-exe1](#v0140-exe1) | 2026-12-22 | v0.14.0 | The mirror, TIFF and JPEG kept as JXL through jxl-photo, `--resume` |
 | [v0.13.2-exe1](#v0132-exe1) | 2026-11-12 | v0.13.2 | photo-backup v0.13.2 |
 | [v0.13.1-exe1](#v0131-exe1) | 2026-11-11 | v0.13.1 | photo-backup v0.13.1 |
 | [v0.13.0-exe1](#v0130-exe1) | 2026-11-11 | v0.13.0 | photo-backup v0.13.0 |
@@ -14,6 +15,18 @@ itself is in [its version history](https://github.com/rsilvabr/photo-backup/blob
 | [v0.12.0-exe1](#v0120-exe1) | 2026-11-10 | v0.12.0 | First package |
 
 ---
+
+## v0.14.1-exe1
+
+*2026-12-23*
+
+- Packages photo-backup
+  [v0.14.1](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.1): a photo
+  that changed since its backup is asked about, an edit that keeps size and date is
+  seen on NTFS disks, a damaged copy is made again, and a library on another drive
+  letter is verified there.
+- The program itself is as in v0.14.0-exe1. The battery also changes a photo after
+  its backup, with a new date and without one.
 
 ## v0.14.0-exe1
 

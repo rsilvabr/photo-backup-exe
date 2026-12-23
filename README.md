@@ -9,8 +9,8 @@
 > the two. The program here is a newer way of packaging the same scripts,
 > meant for people who would rather not install Python.
 
-**Current version: v0.14.0-exe1** (2026-12-22) · packages photo-backup
-[v0.14.0](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.0) ·
+**Current version: v0.14.1-exe1** (2026-12-23) · packages photo-backup
+[v0.14.1](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.1) ·
 [All releases](docs/version_history.md) · [How it works](docs/how_it_works.md) ·
 [Bug tracking](docs/bug_tracking.md)
 
@@ -80,7 +80,7 @@ GitHub records a build attestation for the zip and `photo-backup.exe`. With
 the [GitHub CLI](https://cli.github.com/):
 
 ```
-gh attestation verify photo-backup-0.14.0-exe1-x64.zip --repo rsilvabr/photo-backup-exe
+gh attestation verify photo-backup-0.14.1-exe1-x64.zip --repo rsilvabr/photo-backup-exe
 ```
 
 It names the commit and the workflow run the file came from, and fails for a
@@ -122,7 +122,7 @@ A preset can be run from a scheduled task or a shortcut:
 
 photo-backup can keep TIFF and JPEG files as JPEG XL in the backup, and give
 them back under their own names on restore
-([how](https://github.com/rsilvabr/photo-backup/blob/v0.14.0/docs/tiff_to_jxl.md)).
+([how](https://github.com/rsilvabr/photo-backup/blob/v0.14.1/docs/tiff_to_jxl.md)).
 It does that through jxl-photo, **2.31.2 or newer**, a separate program that
 **this package does not include**. Plain copies need nothing else.
 
@@ -209,10 +209,10 @@ backup) and, when you set it, jxl-photo.
   photos, the backup and the program's own folder. Only the conversions'
   work folder (`--work-dir`; Windows' temp folder unless you change it) cannot
   have a `%`: photo-backup refuses it.
-- **Changed photos** are copied again only when you answer yes to "Replace
-  originals/exports that changed since the last backup?" (`--update-changed`;
-  default no). Without it the summary counts them under `replace`, but the backup
-  keeps the old version, and the run ends with 0.
+- **Changed photos** are asked about: the menu shows how many changed since
+  their backup, and the old copies go to `versions\`. A run without a person
+  leaves them, names them and ends with 1, until you answer `always` or `never`
+  once in the menu.
 - **The menu stops after your choices without a message:** look at the `TMP`
   variable. A path of 261 characters or more blocks it.
 - **Capture One's restore** is refused inside a program of the Microsoft
@@ -242,6 +242,8 @@ internet" mark, as after unzipping a download in Explorer:
   Portuguese paths, `～`, `%`) to a destination whose paths pass 260
   characters: dry-run, copy, re-run, `--verify full`, restore, every byte
   compared, and the source tree unchanged byte for byte;
+- photos changed after their backup, with a new date and without one: left when
+  nobody answers, replaced on a yes, the old copy in `versions\`;
 - the mirror: dry run, run, a file gone from the source in the backup's trash,
   a changed one replaced, from the command line, the menu and a preset;
 - TIFF and JPEG kept as JXL through `jxl-photo.exe` (with `--jxlphoto
