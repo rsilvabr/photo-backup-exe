@@ -6,7 +6,8 @@ itself is in [its version history](https://github.com/rsilvabr/photo-backup/blob
 
 | Version | Date | photo-backup | Highlights |
 |---------|------|--------------|------------|
-| **[v0.14.1-exe1](#v0141-exe1)** | 2026-12-23 | v0.14.1 | Changed photos are asked about, edits that keep the date are seen |
+| **[v0.14.2-exe1](#v0142-exe1)** | 2026-12-28 | v0.14.2 | A shoot that is exported from or renamed keeps its copies in the mirror |
+| [v0.14.1-exe1](#v0141-exe1) | 2026-12-23 | v0.14.1 | Changed photos are asked about, edits that keep the date are seen |
 | [v0.14.0-exe1](#v0140-exe1) | 2026-12-22 | v0.14.0 | The mirror, TIFF and JPEG kept as JXL through jxl-photo, `--resume` |
 | [v0.13.2-exe1](#v0132-exe1) | 2026-11-12 | v0.13.2 | photo-backup v0.13.2 |
 | [v0.13.1-exe1](#v0131-exe1) | 2026-11-11 | v0.13.1 | photo-backup v0.13.1 |
@@ -15,6 +16,19 @@ itself is in [its version history](https://github.com/rsilvabr/photo-backup/blob
 | [v0.12.0-exe1](#v0120-exe1) | 2026-11-10 | v0.12.0 | First package |
 
 ---
+
+## v0.14.2-exe1
+
+*2026-12-28*
+
+- Packages photo-backup
+  [v0.14.2](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.2): in a
+  mirror, a shoot that is exported from or renamed and photos with new numbers keep
+  their copies, `--follow` lets those of a shoot go, a manifest folder that is gone
+  no longer stops the run, and what stays out of the backup is named.
+- The program itself is as in v0.14.1-exe1. The battery also exports from, renames
+  and numbers anew shoots of a mirror, lets one go with `--follow`, and takes a
+  listed folder away.
 
 ## v0.14.1-exe1
 

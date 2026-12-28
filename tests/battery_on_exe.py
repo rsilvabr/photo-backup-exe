@@ -28,9 +28,10 @@ Python started with another one can register itself there); that the logs go to
 
 Checks: each backend by name, a backup / re-run / verify / restore round trip
 with bytes compared, a destination path past 260 characters, a manifest
-(analyze, copy, verify), the mirror (dry run, run, a file gone to the trash),
-Capture One's own files (backup, verify, restore), the menu (closed stdin, a
-preset run unattended, which goes through the menu's [sys.executable,
+(analyze, copy, verify), the mirror (dry run, run, a file gone to the trash; a
+first export, a renamed shoot, photos numbered anew, --follow, a listed folder
+that is gone), Capture One's own files (backup, verify, restore), the menu
+(closed stdin, a preset run unattended, which goes through the menu's [sys.executable,
 script.py] route), an edit of a setting in scripts\\selective_backup.py
 reaching the backends that import it, TIFF and JPEG kept as JXL and restored
 (with jxl-photo.exe, with the copy kept in the backup, with jxl_photo.py),
@@ -206,7 +207,7 @@ def _talk(exe, args, env, cwd, answers, timeout=600):
     try:
         process.wait(max(1, until - time.time()))
     except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        process.kill()          # what it started ends by itself: its input is closed
         process.wait()
     reader.join(10)
     return process.returncode, bytes(said).decode("utf-8", "replace")
@@ -273,6 +274,98 @@ def _mirror_section(b, run, work, env, exe):
     rc, out = run("mirror-preset", ["--run-preset", "ESPELHO 伊豆沼"])
     b.check("--run-preset of a mirror: rc 0, the new file is in the backup",
             rc == 0 and any(n.endswith("DSC_0007.NEF") for n in _stored(dest)), f"rc={rc}")
+
+
+def _shoots_section(b, run, work, env, exe):
+    """What happens inside a shoot takes no copy out of a mirror (v0.14.2)."""
+    b.section("the mirror: shoots exported from, renamed, numbered anew")
+    root = work / "S 旅行 [m] 5%"
+    year, other = root / "2026", root / "2025"
+    aso, rio, praia = year / "260412_阿蘇 [1] 5%", year / "260301_Rio", year / "260520_Praia"
+    when = 1_766_000_000 * 10 ** 9 + 123_456_700
+
+    def photos(folder, count, size, late=0, name="DSC_{:04d}.NEF"):
+        """Every photo with bytes, a size and a date of its own."""
+        for n in range(1, count + 1):
+            path = folder / name.format(n)
+            _write(path, size + n)
+            path.write_bytes(f"<{folder.name} {n}>".encode() + path.read_bytes())
+            os.utime(path, ns=(when + (late + size + n) * 60 * 10 ** 9,) * 2)
+
+    def export(folder, count):
+        photos(folder / "_EXPORT", count, 500, 100_000, "DSC_{:04d}_v1.jpg")
+
+    def contents(folder, pattern="*.NEF"):
+        return {f.read_bytes() for f in folder.rglob(pattern) if "_photo_backup" not in f.parts}
+
+    photos(aso, 10, 1000)
+    photos(rio, 60, 3000)
+    photos(praia, 12, 5000)
+    photos(other / "a", 4, 7000)
+    manifest = work / "shoots 100% [m].csv"
+    manifest.write_text("Folder,Mode,Originals,Mirror\n"
+                        f"{year},1+,raw+jpeg,selection\n{other},1+,raw+jpeg,selection\n", encoding="utf-8")
+    dest = work / "SH [伊豆沼]"
+    dest.mkdir()
+    base = ["mirror", "--manifest", manifest, "--dest", dest]
+    rc, out = run("shoots-first", [*base, "--unattended"])
+    b.check("the 86 photos of 4 shoots nobody exported from are in the backup",
+            rc == 0 and len(contents(dest)) == 86, f"rc={rc} {len(contents(dest))}")
+
+    export(aso, 3)
+    rc, out = run("shoots-export", [*base, "--unattended"])
+    b.check("Mirror=selection, 3 of 10 photos exported for the first time: the other 7 stay",
+            rc == 0 and contents(aso) <= contents(dest) and len(contents(dest, "*_v1.jpg")) == 3,
+            f"rc={rc} {len(contents(dest))}")
+    b.check("the shoot is named, with the way to let them go", "STAY in the backup" in " ".join(out.split())
+            and "--follow" in out)
+
+    rio = rio.rename(year / "260301_Rio de Janeiro")
+    export(rio, 2)
+    export(praia, 1)
+    rc, out = run("shoots-renamed", [*base, "--unattended"])
+    b.check("a shoot renamed and exported from between two runs: its 60 photos are in the backup",
+            rc == 0 and contents(rio) <= contents(dest), f"rc={rc} {len(contents(rio) - contents(dest))} missing")
+
+    (praia / "DSC_0003.NEF").unlink()
+    (praia / "DSC_0007.NEF").unlink()
+    for n, path in enumerate(sorted(praia.glob("*.NEF")), 1):       # upwards: each new name is free
+        path.rename(praia / f"DSC_{n:04d}.NEF")
+    before = _snapshot(year)
+    for night in (1, 2):
+        rc, out = run(f"shoots-numbered-{night}", [*base, "--unattended"])
+        b.check(f"2 of 12 photos deleted, the others numbered anew, night {night}: the 10 are in the backup",
+                rc == 0 and contents(praia) <= contents(dest),
+                f"rc={rc} {len(contents(praia) - contents(dest))} missing")
+
+    held = _stored(dest)
+    rc, out = run("follow-unattended", [*base, "--follow", aso, "--unattended"])
+    b.check("--follow with nobody there: refused (rc 2), nothing leaves", rc == 2 and _stored(dest) == held,
+            f"rc={rc}")
+    for typed, label in (("6", "wrong"), ("7", "right")):
+        rc, out = _talk(exe, [*base, "--follow", aso, "--yes"], env, work, [("To go on, type 7", typed)])
+        (work / "_exe_logs" / f"follow-{label}.log").write_text(f"rc={rc}\n\n{out}", encoding="utf-8")
+        gone = held - _stored(dest)
+        if label == "wrong":
+            b.check("--follow and a wrong number: rc 2, nothing leaves", rc == 2 and not gone, f"rc={rc} {gone}")
+    trash = {f.name for f in (dest / "_photo_backup" / "trash").rglob("*.NEF")}
+    b.check("--follow and the number of files: the 7 of that shoot leave, and only they",
+            rc == 0 and "Traceback" not in out and len(gone) == 7 and all(aso.name in n for n in gone),
+            f"rc={rc} {sorted(gone)}")
+    b.check("they are in the trash", trash >= {f"DSC_{n:04d}.NEF" for n in range(4, 11)}, f"{sorted(trash)}")
+
+    away = other.rename(root / "old")
+    for name, how in (("mirror", "--unattended"), ("manifest", "--yes")):
+        new = year / f"260601_New {name}"
+        photos(new, 3, 9000 if name == "mirror" else 9500)
+        rc, out = run(f"gone-folder-{name}", [name, *base[1:], how])
+        b.check(f"{name}, a listed folder that is gone: rc 1, it is named, its 4 copies stay, the new "
+                "shoot of the other line is in the backup", rc == 1 and "LISTED FOLDER GONE" in out
+                and contents(away) | contents(new) <= contents(dest),
+                f"rc={rc}")
+    after = _snapshot(year)
+    b.check("the photos on the source are byte for byte the same",
+            all(after.get(name) == seen for name, seen in before.items()))
 
 
 # At the same time, for the conversions of this battery.
@@ -847,6 +940,7 @@ def main():
 
     # ---- the mirror ------------------------------------------------------------------------
     _mirror_section(b, run, work, env, exe)
+    _shoots_section(b, run, work, env, exe)
 
     # ---- the settings at the top of the scripts are the ones that run -------------------
     b.section("an edited setting reaches every backend")
