@@ -45,6 +45,7 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -88,8 +89,9 @@ def _mark_downloaded(folder):
 
 def _write(path, size):
     path.parent.mkdir(parents=True, exist_ok=True)
-    name = path.name.encode("utf-8")
-    path.write_bytes((name * (size // len(name) + 1))[:size])
+    # As full of detail as a photo, and always the same for a name and a size: of a file with next to
+    # nothing in it the mirror can't tell whether it is gone, so its copy would stay (v0.14.3).
+    path.write_bytes(random.Random(f"{path.name} {size}").randbytes(size))
 
 
 def _tree(root):
