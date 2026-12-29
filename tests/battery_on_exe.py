@@ -29,8 +29,8 @@ Python started with another one can register itself there); that the logs go to
 Checks: each backend by name, a backup / re-run / verify / restore round trip
 with bytes compared, a destination path past 260 characters, a manifest
 (analyze, copy, verify), the mirror (dry run, run, a file gone to the trash; a
-first export, a renamed shoot, photos numbered anew, --follow, a listed folder
-that is gone), Capture One's own files (backup, verify, restore), the menu
+first export, a renamed shoot, one with other dates, photos numbered anew,
+--follow, a listed folder that is gone), Capture One's own files (backup, verify, restore), the menu
 (closed stdin, a preset run unattended, which goes through the menu's [sys.executable,
 script.py] route), an edit of a setting in scripts\\selective_backup.py
 reaching the backends that import it, TIFF and JPEG kept as JXL and restored
@@ -277,7 +277,7 @@ def _mirror_section(b, run, work, env, exe):
 
 
 def _shoots_section(b, run, work, env, exe):
-    """What happens inside a shoot takes no copy out of a mirror (v0.14.2)."""
+    """What happens inside a shoot takes no copy out of a mirror (v0.14.2, v0.14.3)."""
     b.section("the mirror: shoots exported from, renamed, numbered anew")
     root = work / "S 旅行 [m] 5%"
     year, other = root / "2026", root / "2025"
@@ -326,6 +326,21 @@ def _shoots_section(b, run, work, env, exe):
     rc, out = run("shoots-renamed", [*base, "--unattended"])
     b.check("a shoot renamed and exported from between two runs: its 60 photos are in the backup",
             rc == 0 and contents(rio) <= contents(dest), f"rc={rc} {len(contents(rio) - contents(dest))} missing")
+
+    for path in rio.glob("*.NEF"):                                  # the camera's clock set right
+        seen = path.stat().st_mtime_ns
+        os.utime(path, ns=(seen + 3600 * 10 ** 9,) * 2)
+    run("shoots-dates", [*base, "--unattended"])
+    rio = rio.rename(year / "260301_Rio, the clock set right")
+    rc, out = run("shoots-dates-renamed", [*base, "--unattended"])
+    b.check("the dates of a shoot changed, a night, then it is renamed: its 60 photos are in the backup",
+            rc == 0 and contents(rio) <= contents(dest), f"rc={rc} {len(contents(rio) - contents(dest))} missing")
+    lost = (rio / "DSC_0050.NEF").read_bytes()
+    (rio / "DSC_0050.NEF").unlink()
+    rc, out = run("shoots-dates-deleted", [*base, "--unattended"])
+    b.check("one photo of that shoot is deleted: its copy leaves, the other 59 stay",
+            rc == 0 and lost not in contents(dest) and contents(rio) <= contents(dest),
+            f"rc={rc} still there {lost in contents(dest)}, {len(contents(rio) - contents(dest))} missing")
 
     (praia / "DSC_0003.NEF").unlink()
     (praia / "DSC_0007.NEF").unlink()

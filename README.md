@@ -9,8 +9,8 @@
 > the two. The program here is a newer way of packaging the same scripts,
 > meant for people who would rather not install Python.
 
-**Current version: v0.14.2-exe1** (2026-12-28) · packages photo-backup
-[v0.14.2](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.2) ·
+**Current version: v0.14.3-exe1** (2026-12-29) · packages photo-backup
+[v0.14.3](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.3) ·
 [All releases](docs/version_history.md) · [How it works](docs/how_it_works.md) ·
 [Bug tracking](docs/bug_tracking.md)
 
@@ -80,7 +80,7 @@ GitHub records a build attestation for the zip and `photo-backup.exe`. With
 the [GitHub CLI](https://cli.github.com/):
 
 ```
-gh attestation verify photo-backup-0.14.2-exe1-x64.zip --repo rsilvabr/photo-backup-exe
+gh attestation verify photo-backup-0.14.3-exe1-x64.zip --repo rsilvabr/photo-backup-exe
 ```
 
 It names the commit and the workflow run the file came from, and fails for a
@@ -122,7 +122,7 @@ A preset can be run from a scheduled task or a shortcut:
 
 photo-backup can keep TIFF and JPEG files as JPEG XL in the backup, and give
 them back under their own names on restore
-([how](https://github.com/rsilvabr/photo-backup/blob/v0.14.2/docs/tiff_to_jxl.md)).
+([how](https://github.com/rsilvabr/photo-backup/blob/v0.14.3/docs/tiff_to_jxl.md)).
 It does that through jxl-photo, **2.31.2 or newer**, a separate program that
 **this package does not include**. Plain copies need nothing else.
 
@@ -246,8 +246,8 @@ internet" mark, as after unzipping a download in Explorer:
   nobody answers, replaced on a yes, the old copy in `versions\`;
 - the mirror: dry run, run, a file gone from the source in the backup's trash,
   a changed one replaced, from the command line, the menu and a preset;
-- the mirror while shoots are worked on: a first export, a renamed shoot and
-  photos numbered anew keep their copies, `--follow` lets one shoot go after its
+- the mirror while shoots are worked on: a first export, a renamed shoot, also
+  after its dates were changed, and photos numbered anew keep their copies, `--follow` lets one shoot go after its
   number is typed, and a listed folder that is gone does not stop the others;
 - TIFF and JPEG kept as JXL through `jxl-photo.exe` (with `--jxlphoto
   <unzipped jxl-photo-exe>`), restored with it and with the copy kept in the

@@ -6,7 +6,8 @@ itself is in [its version history](https://github.com/rsilvabr/photo-backup/blob
 
 | Version | Date | photo-backup | Highlights |
 |---------|------|--------------|------------|
-| **[v0.14.2-exe1](#v0142-exe1)** | 2026-12-28 | v0.14.2 | A shoot that is exported from or renamed keeps its copies in the mirror |
+| **[v0.14.3-exe1](#v0143-exe1)** | 2026-12-29 | v0.14.3 | The mirror takes a copy out only with a proof that its photo is gone |
+| [v0.14.2-exe1](#v0142-exe1) | 2026-12-28 | v0.14.2 | A shoot that is exported from or renamed keeps its copies in the mirror |
 | [v0.14.1-exe1](#v0141-exe1) | 2026-12-23 | v0.14.1 | Changed photos are asked about, edits that keep the date are seen |
 | [v0.14.0-exe1](#v0140-exe1) | 2026-12-22 | v0.14.0 | The mirror, TIFF and JPEG kept as JXL through jxl-photo, `--resume` |
 | [v0.13.2-exe1](#v0132-exe1) | 2026-11-12 | v0.13.2 | photo-backup v0.13.2 |
@@ -16,6 +17,18 @@ itself is in [its version history](https://github.com/rsilvabr/photo-backup/blob
 | [v0.12.0-exe1](#v0120-exe1) | 2026-11-10 | v0.12.0 | First package |
 
 ---
+
+## v0.14.3-exe1
+
+*2026-12-29*
+
+- Packages photo-backup
+  [v0.14.3](https://github.com/rsilvabr/photo-backup/releases/tag/v0.14.3): the
+  mirror takes a copy out only when it is proven that its photo is gone, so a shoot
+  whose dates were changed and that was then renamed or moved keeps its copies.
+- The program itself is as in v0.14.2-exe1. The battery also changes the dates of a
+  shoot, renames it, and deletes one of its photos; it runs with jxl-photo-exe
+  v2.31.3-exe1.
 
 ## v0.14.2-exe1
 

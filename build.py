@@ -27,8 +27,8 @@ import zipfile
 from pathlib import Path
 
 # --- settings --------------------------------------------------------------
-PHOTOBACKUP_TAG = "v0.14.2"
-# Package revision for this photo-backup tag: v0.14.2 + 1 -> release "v0.14.2-exe1".
+PHOTOBACKUP_TAG = "v0.14.3"
+# Package revision for this photo-backup tag: v0.14.3 + 1 -> release "v0.14.3-exe1".
 PACKAGE_REVISION = 1
 REQUIREMENTS = ["rich==15.0.0", "pyinstaller==6.22.2"]
 # ---------------------------------------------------------------------------

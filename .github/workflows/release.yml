@@ -62,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $dir = "$env:RUNNER_TEMP\jxl-photo-exe"
-          gh release download v2.31.2-exe1 -R rsilvabr/jxl-photo-exe -p "*-x64.zip" -D $dir
+          gh release download v2.31.3-exe1 -R rsilvabr/jxl-photo-exe -p "*-x64.zip" -D $dir
           if ($LASTEXITCODE) { exit 1 }
           $zip = Get-Item "$dir\*.zip"
           gh attestation verify $zip.FullName --repo rsilvabr/jxl-photo-exe
